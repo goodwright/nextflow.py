@@ -1,3 +1,9 @@
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
 from unittest import TestCase
 from unittest.mock import patch, Mock, MagicMock, call
 from nextflow.command import *
@@ -346,7 +352,7 @@ class ParamsStringTests(TestCase):
     def test_can_handle_params(self):
         self.assertEqual(make_nextflow_command_params_string(
             {"param": "2", "param2": "'3'", "param3": '"7"'}
-        ), "--param='2' --param2='3' --param3=\"7\""
+        ), "--param='2' --param2='3' --param3='7'"
     )
         
 
@@ -355,6 +361,56 @@ class ParamsStringTests(TestCase):
             {"param": "2", "param2": "",}
         ), "--param='2' --param2="
     )
+
+
+    def test_can_handle_params_with_spaces(self):
+        self.assertEqual(make_nextflow_command_params_string(
+            {"param": "a b", "param2": "'c d'", "param3": '"e f"'}
+        ), "--param='a b' --param2='c d' --param3='e f'"
+    )
+
+
+    # Each case is the params, then the arguments that Nextflow must receive.
+    # A case that the shell interprets would create the file `marker`.
+    SHELL_PARAMS = [
+        ({"p": "5' adapter"}, ["--p=5' adapter"]),
+        ({"p": "x'; touch marker; echo '"}, ["--p=x'; touch marker; echo '"]),
+        ({"p": "$(touch marker)"}, ["--p=$(touch marker)"]),
+        ({"p": "`touch marker`"}, ["--p=`touch marker`"]),
+        ({"p": '"$(touch marker)"'}, ["--p=$(touch marker)"]),
+        ({"p": "'x' $(touch marker) 'y'"}, ["--p='x' $(touch marker) 'y'"]),
+        ({"p": "a\nb; touch marker"}, ["--p=a\nb; touch marker"]),
+        ({"p; touch marker #": "1"}, ["--p; touch marker #=1"]),
+        ({"p; touch marker #": ""}, ["--p; touch marker #="]),
+        ({"a": "1", "b": "it's", "c": ""}, ["--a=1", "--b=it's", "--c="]),
+    ]
+
+
+    def test_params_are_single_shell_words(self):
+        for params, args in self.SHELL_PARAMS:
+            with self.subTest(params=params):
+                self.assertEqual(
+                    shlex.split(make_nextflow_command_params_string(params)), args
+                )
+
+
+    def test_params_are_not_interpreted_by_shell(self):
+        if not os.path.exists("/bin/sh"): self.skipTest("no /bin/sh")
+        printer = "import json, sys; print(json.dumps(sys.argv[1:]))"
+        for params, args in self.SHELL_PARAMS:
+            with self.subTest(params=params), tempfile.TemporaryDirectory() as d:
+                command = " ".join([
+                    shlex.quote(sys.executable), "-c", shlex.quote(printer),
+                    make_nextflow_command_params_string(params)
+                ])
+                result = subprocess.run(
+                    ["/bin/sh", "-c", command], cwd=d, timeout=10,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    universal_newlines=True
+                )
+                self.assertEqual(os.listdir(d), [])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), args)
 
 
 

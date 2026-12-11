@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import shlex
 import weakref
 import subprocess
 from datetime import datetime
@@ -273,18 +274,26 @@ def make_nextflow_command_resume_string(resume):
 def make_nextflow_command_params_string(params):
     """Creates the parameter setting portion of the nextflow run command
 
+    Names and values are quoted for the shell, so Nextflow receives them as
+    literal text. If a value is already wrapped in one pair of quotes, those
+    quotes are removed first, as the shell used to do.
+
     :param dict params: the parameters to pass.
     :rtype: ``str``"""
 
     if not params: return ""
     param_list = []
     for key, value in params.items():
+        name = shlex.quote(f"--{key}=")
         if not value:
-            param_list.append(f"--{key}=")
-        elif value[0] in "'\"":
-            param_list.append(f"--{key}={value}")
-        else:
-            param_list.append(f"--{key}='{value}'")
+            param_list.append(name)
+            continue
+        if len(value) > 1 and value[0] in "'\"" and value[0] == value[-1] \
+         and value[0] not in value[1:-1]:
+            value = value[1:-1]
+        quoted = shlex.quote(value)
+        if quoted == value: quoted = f"'{value}'"
+        param_list.append(f"{name}{quoted}")
     return " ".join(param_list)
 
 
